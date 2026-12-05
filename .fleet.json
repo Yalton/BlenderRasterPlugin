@@ -1,5 +1,7 @@
 {
-  "types": [],
+  "types": [
+    "plugin"
+  ],
   "verify_command": "pytest -q",
   "git_authority": {
     "commit": "agent",
