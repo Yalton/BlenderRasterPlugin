@@ -18,7 +18,7 @@ the section.
 | core (Core) | `rastersheet/core/**` |  |  | Pure-Python sprite-sheet logic with no Blender dependency (angles, framing, layout, metadata, paths, rotation, Godot .tres). *Why:* Kept free of bpy so it can be unit-tested outside Blender; the Blender layer calls it, never the reverse. |
 | blender-adapter (Blender adapter) | `rastersheet/blender/**` |  |  | Code that touches bpy - operator, panel, properties, camera, lighting, render, snapshot/restore, packing and export. *Why:* All Blender API use is isolated here so core stays testable; it is the only place scene state is changed and restored. |
 | addon-package (Add-on package) | `rastersheet/__init__.py`, `rastersheet/blender_manifest.toml` |  |  | Extension entry point and manifest that Blender loads (register/unregister, blender_manifest.toml). *Why:* The installable-unit metadata is distinct from both logic layers. |
-| smoke-tests (Blender smoke tests) | `tests_blender/**` |  |  | Headless Blender integration smoke test run with blender -b -P. *Why:* Needs a real Blender binary, so it is separate from the pytest unit suite under tests/. |
+| smoke-tests (Blender smoke tests) | `tests_blender/**` |  | RASTERSHEET_SCRATCH | Headless Blender integration smoke test run with blender -b -P. *Why:* Needs a real Blender binary, so it is separate from the pytest unit suite under tests/. |
 | dev-scripts (Dev scripts) | `scripts/*` |  |  | Developer helper scripts, currently the symlink installer for local Blender extension development. *Why:* Tooling that is not shipped in the add-on. |
 
 ### Boundaries

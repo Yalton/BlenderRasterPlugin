@@ -123,6 +123,7 @@ concepts:
     summary: Headless Blender integration smoke test run with blender -b -P.
     reason: Needs a real Blender binary, so it is separate from the pytest unit suite under tests/.
     paths: ["tests_blender/**"]
+    env: [RASTERSHEET_SCRATCH]
   - id: dev-scripts
     name: Dev scripts
     summary: Developer helper scripts, currently the symlink installer for local Blender extension development.
