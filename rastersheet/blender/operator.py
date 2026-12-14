@@ -286,6 +286,92 @@ class _RenderMixin:
         self.report({"INFO"}, self.done_message)
         return {"FINISHED"}
 
+    def _configure_scene(self, context, settings, stack, width, height):
+        scene = context.scene
+        scene.render.resolution_x = width
+        scene.render.resolution_y = height
+        scene.render.resolution_percentage = 100
+        scene.render.film_transparent = settings.transparent
+        scene.render.image_settings.file_format = "PNG"
+        scene.render.image_settings.color_mode = "RGBA" if settings.transparent else "RGB"
+        scene.render.image_settings.color_depth = "8"
+
+        if settings.engine_mode != "SCENE":
+            scene.render.engine = resolve_engine(scene, settings.engine_mode)
+
+        if settings.view_transform_mode != "SCENE":
+            name = VIEW_TRANSFORMS[settings.view_transform_mode]
+            try:
+                scene.view_settings.view_transform = name
+            except TypeError:
+                self.report(
+                    {"WARNING"},
+                    f"View transform {name!r} is unavailable; keeping the scene's",
+                )
+
+        lighting_module.apply_lighting(context, settings, stack)
+
+        styled = stylize_module.styled_objects(context)
+        if settings.stylize_toon:
+            for warning in stylize_module.apply_toon(
+                stack, styled, stylize_module.toon_look(settings)
+            ):
+                self.report({"WARNING"}, warning)
+        if settings.stylize_outline_3d:
+            for warning in stylize_module.apply_outline(
+                stack, styled, settings.outline_3d_width, settings.ink_color
+            ):
+                self.report({"WARNING"}, warning)
+
+    def _write_outputs(self, settings, paths, frame_paths, width, height):
+        options = stylize_module.post_options(settings)
+        if options is not None:
+            stylize_module.post_process(frame_paths, options)
+
+        layout = sheet_layout(
+            settings.frame_count,
+            settings.columns,
+            settings.sheet_mode,
+            width,
+            height,
+        )
+
+        if settings.export_sheet:
+            packing_module.pack_sheet(frame_paths, layout, paths.sheet)
+
+        image_name = os.path.basename(paths.sheet)
+
+        if settings.export_json:
+            document = build_metadata(
+                image_name=image_name,
+                layout=layout,
+                animation_name=settings.animation_name,
+                fps=settings.fps,
+                loop=settings.loop,
+                axis=settings.rotation_axis,
+                start_deg=math.degrees(settings.start_angle),
+                sweep_deg=math.degrees(settings.sweep_angle),
+                clockwise=settings.clockwise,
+            )
+            export_module.write_metadata(paths.json, document)
+
+        if settings.export_godot:
+            # validate() tests `godot_res_prefix.strip()`, so a
+            # whitespace-padded prefix is accepted; strip it here too or
+            # the accepted value and the used value differ and "  res://x  "
+            # bakes its padding into the resource path.
+            prefix = settings.godot_res_prefix.strip()
+            if prefix and not prefix.endswith("/"):
+                prefix += "/"
+            text = sprite_frames_tres(
+                f"{prefix}{image_name}",
+                layout,
+                settings.animation_name,
+                settings.fps,
+                settings.loop,
+            )
+            export_module.write_tres(paths.tres, text)
+
     def run(self, context, settings):
         scene = context.scene
         obj = context.active_object
@@ -330,40 +416,7 @@ class _RenderMixin:
                     frame_matrix(base_matrix, axis, angle, pivot) for angle in angles
                 ]
 
-                scene.render.resolution_x = width
-                scene.render.resolution_y = height
-                scene.render.resolution_percentage = 100
-                scene.render.film_transparent = settings.transparent
-                scene.render.image_settings.file_format = "PNG"
-                scene.render.image_settings.color_mode = "RGBA" if settings.transparent else "RGB"
-                scene.render.image_settings.color_depth = "8"
-
-                if settings.engine_mode != "SCENE":
-                    scene.render.engine = resolve_engine(scene, settings.engine_mode)
-
-                if settings.view_transform_mode != "SCENE":
-                    name = VIEW_TRANSFORMS[settings.view_transform_mode]
-                    try:
-                        scene.view_settings.view_transform = name
-                    except TypeError:
-                        self.report(
-                            {"WARNING"},
-                            f"View transform {name!r} is unavailable; keeping the scene's",
-                        )
-
-                lighting_module.apply_lighting(context, settings, stack)
-
-                styled = stylize_module.styled_objects(context)
-                if settings.stylize_toon:
-                    for warning in stylize_module.apply_toon(
-                        stack, styled, stylize_module.toon_look(settings)
-                    ):
-                        self.report({"WARNING"}, warning)
-                if settings.stylize_outline_3d:
-                    for warning in stylize_module.apply_outline(
-                        stack, styled, settings.outline_3d_width, settings.ink_color
-                    ):
-                        self.report({"WARNING"}, warning)
+                self._configure_scene(context, settings, stack, width, height)
 
                 corners = local_corners(obj, depsgraph)
                 scene.camera = camera_module.resolve_camera(
@@ -386,54 +439,7 @@ class _RenderMixin:
                 os.path.join(frames_dir, frame_filename(paths.stem, index))
                 for index in range(settings.frame_count)
             ]
-
-            options = stylize_module.post_options(settings)
-            if options is not None:
-                stylize_module.post_process(frame_paths, options)
-
-            layout = sheet_layout(
-                settings.frame_count,
-                settings.columns,
-                settings.sheet_mode,
-                width,
-                height,
-            )
-
-            if settings.export_sheet:
-                packing_module.pack_sheet(frame_paths, layout, paths.sheet)
-
-            image_name = os.path.basename(paths.sheet)
-
-            if settings.export_json:
-                document = build_metadata(
-                    image_name=image_name,
-                    layout=layout,
-                    animation_name=settings.animation_name,
-                    fps=settings.fps,
-                    loop=settings.loop,
-                    axis=settings.rotation_axis,
-                    start_deg=math.degrees(settings.start_angle),
-                    sweep_deg=math.degrees(settings.sweep_angle),
-                    clockwise=settings.clockwise,
-                )
-                export_module.write_metadata(paths.json, document)
-
-            if settings.export_godot:
-                # validate() tests `godot_res_prefix.strip()`, so a
-                # whitespace-padded prefix is accepted; strip it here too or
-                # the accepted value and the used value differ and "  res://x  "
-                # bakes its padding into the resource path.
-                prefix = settings.godot_res_prefix.strip()
-                if prefix and not prefix.endswith("/"):
-                    prefix += "/"
-                text = sprite_frames_tres(
-                    f"{prefix}{image_name}",
-                    layout,
-                    settings.animation_name,
-                    settings.fps,
-                    settings.loop,
-                )
-                export_module.write_tres(paths.tres, text)
+            self._write_outputs(settings, paths, frame_paths, width, height)
         finally:
             if temp_frames_dir is not None:
                 shutil.rmtree(temp_frames_dir, ignore_errors=True)
