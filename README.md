@@ -61,7 +61,9 @@ following boxes, top to bottom:
   the scene's world X/Y/Z.
 - *Pivot* — rotate about the object's origin, or about the center of its
   evaluated bounding box.
-- *Frames* — how many frames to render (2–256).
+- *Frames* — how many frames to render (1–256). One frame is a still:
+  the object is rendered once at *Start Angle*, which is what card art and
+  icons want.
 - *Clockwise* — rotation direction.
 - *Start Angle* / *Rotation Amount* — where the sweep begins and how far
   it goes, in degrees (a full turn is the default).
@@ -82,11 +84,82 @@ right one is chosen from the running version; Cycles is checked against the
 engines actually registered in your build and is only refused when it is
 genuinely disabled. *Lighting* selects a bundled studio HDRI (Material
 Preview), the scene's own world, scene lights only against a black world,
-flat/uniform ambient light, or a custom HDRI file you provide. *View
+flat/uniform ambient light, a camera-relative *Key Light*, or a custom
+HDRI file you provide. *Key Light* adds a temporary sun at *Key Elevation*
+degrees above and *Key Side* degrees beside the camera (negative = left),
+so every render is lit the same way wherever the camera is, with no lamp to
+place; *Ambient* adds gray world fill. Other lamps in the scene still
+contribute. *View
 Transform* selects the color transform applied to the render (Standard,
 AgX, Filmic, or the scene's own). *Transparent BG* renders with an alpha
 channel. *Resolution* uses either the scene's render resolution or a
 custom width/height you set here.
+
+**Stylize** — the **Presets** dropdown beside the heading sets lighting and
+every Stylize option at once; camera, rotation, resolution, sheet and output
+settings are left alone, and it is undoable. A preset resets every look
+setting before applying its own, so the result never depends on what was
+set before:
+
+- *Plain* — everything back to default: no Stylize, studio lighting. The
+  add-on as it was before Stylize existed.
+- *Comic* — the inked card-art look: Key Light, toon with Matte, Ignore
+  Surface Detail, Flat Color and a cyan Rim Light, black 3D and 2D outlines.
+- *Neon* — Comic in near-black with a wide, glowing cyan rim.
+- *Magenta* — Comic with a hot magenta rim and a soft glow.
+- *Noir* — two bands, deep ink shadows, muted color, thin white rim, heavy
+  outline.
+
+Optional comic/pixel looks, every one **off by default**. With
+nothing ticked, rendering is exactly what it was without this box. Tick any
+combination:
+
+- *Toon Shading* — flattens lighting into *Bands* hard tiers while keeping
+  each material's hue and saturation. **Eevee only** (it is built on Shader
+  to RGB); validation refuses it under Cycles. Your materials are never
+  edited: the render uses temporary copies swapped into the slots. Pair it
+  with *Scene Lights* and a single sun for the cleanest bands; an HDRI gives
+  muddier ones. Sub-options, all neutral by default:
+  - *Matte* — render metallic materials as non-metallic. Metal has no
+    diffuse shading: under one lamp it is black apart from its highlight,
+    and under an HDRI it mirrors the HDRI instead of showing its form.
+    Usually wanted for toon.
+  - *Ignore Surface Detail* — disconnect normal, displacement and roughness
+    maps so the bands follow the model's shape instead of breaking into
+    speckle. Color textures (the model's paint) are kept.
+  - *Flat Color* — replace each image texture feeding a base color with its
+    average color, so every part is one flat fill. Photographic grime banded
+    into tiers reads as a photocopy, not a drawing.
+  - *Faceted* — shade by true face normals so bands become crisp planes.
+    Suits low-poly, hard-surface models; on a dense smooth mesh it shows
+    staircase facets.
+  - *Rim Light* — a hard band of *Rim Color* where surfaces turn away from
+    the camera, *Rim Width* wide: the comic edge highlight.
+  - *Brightness* / *Saturation* — scale the bands' on-screen brightness and
+    color intensity.
+  - *Ink Shadows* — bands at or below this brightness become solid black,
+    the large spot blacks of inked comics.
+- *Ink Outline (3D)* — inverted-hull ink lines of *Line Width* world units
+  around every mesh, which also draws lines where parts overlap. Done with a
+  temporary Solidify modifier and material slot, both removed afterward.
+  Meshes only.
+- *Silhouette Outline (2D)* — a solid ink band *Width* pixels wide around the
+  rendered shape's outer edge, drawn behind the subject. The most reliable
+  readability win when the sprite is shown small. *Ink Color* is shared
+  with the 3D outline.
+- *Glow* — a bloom halo around pixels whose brightest channel is above
+  *Threshold*, so saturated neon glows as well as white. The halo sits
+  behind the subject, so bright colors keep their hue instead of clipping
+  to white, and it spills onto a transparent background.
+- *Posterize* — reduces each color channel to *Levels* flat values.
+- *Pixelate* — averages *Pixel Size* blocks at the same frame size (the sheet
+  layout is unchanged); *Hard Edges* snaps alpha to on/off for crisp
+  pixel-art edges.
+
+Toon shading and the 3D outline apply to every visible, renderable object in
+the scene, not only the rotating target, so a subject built from several
+objects comes out in one style. The 2D effects run on each rendered frame
+before packing, in a fixed order: posterize, silhouette, glow, pixelate.
 
 **Sprite Sheet** — *Layout* chooses Grid, Horizontal Strip, or Vertical
 Strip packing; in Grid mode you also set *Columns* (rows are computed and
@@ -105,7 +178,11 @@ requires the sprite sheet export to also be enabled — RasterSheet checks
 this and every other setting before touching disk, and refuses to run if
 anything is wrong.
 
-Click **Render Sprite Sheet** to run.
+Click **Render Sprite Sheet** to run. **Render Still** renders one image at
+*Start Angle* to `<Filename>.png`, ignoring *Frames* and the export toggles
+(no frames folder, JSON or `.tres`); every other setting applies as usual.
+It writes the same `<Filename>.png` a sprite sheet would, so use a
+different *Filename* if you want to keep both.
 
 ## Scene safety
 

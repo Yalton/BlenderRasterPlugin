@@ -45,6 +45,11 @@ class RASTERSHEET_PT_panel(bpy.types.Panel):
         rendering.prop(settings, "lighting_mode")
         if settings.lighting_mode == "MATERIAL_PREVIEW":
             rendering.prop(settings, "studio_light")
+        elif settings.lighting_mode == "KEY_LIGHT":
+            rendering.prop(settings, "key_elevation")
+            rendering.prop(settings, "key_side")
+            rendering.prop(settings, "key_strength")
+            rendering.prop(settings, "key_ambient")
         elif settings.lighting_mode == "CUSTOM_HDRI":
             rendering.prop(settings, "hdri_path")
             rendering.prop(settings, "hdri_strength")
@@ -54,6 +59,47 @@ class RASTERSHEET_PT_panel(bpy.types.Panel):
         if settings.resolution_mode == "CUSTOM":
             rendering.prop(settings, "resolution_x")
             rendering.prop(settings, "resolution_y")
+
+        stylize = layout.box()
+        header = stylize.row()
+        header.label(text="Stylize")
+        header.operator_menu_enum(
+            "rastersheet.apply_preset", "preset", text="Presets", icon="BRUSH_DATA"
+        )
+        stylize.prop(settings, "stylize_toon")
+        if settings.stylize_toon:
+            stylize.prop(settings, "toon_bands")
+            stylize.prop(settings, "toon_matte")
+            stylize.prop(settings, "toon_smooth")
+            stylize.prop(settings, "toon_flat_color")
+            stylize.prop(settings, "toon_faceted")
+            stylize.prop(settings, "toon_rim")
+            if settings.toon_rim:
+                stylize.prop(settings, "toon_rim_color")
+                stylize.prop(settings, "toon_rim_width")
+            stylize.prop(settings, "toon_brightness")
+            stylize.prop(settings, "toon_saturation")
+            stylize.prop(settings, "toon_ink_shadows")
+        stylize.prop(settings, "stylize_outline_3d")
+        if settings.stylize_outline_3d:
+            stylize.prop(settings, "outline_3d_width")
+        stylize.prop(settings, "stylize_silhouette")
+        if settings.stylize_silhouette:
+            stylize.prop(settings, "silhouette_width")
+        if settings.stylize_outline_3d or settings.stylize_silhouette:
+            stylize.prop(settings, "ink_color")
+        stylize.prop(settings, "stylize_glow")
+        if settings.stylize_glow:
+            stylize.prop(settings, "glow_threshold")
+            stylize.prop(settings, "glow_radius")
+            stylize.prop(settings, "glow_intensity")
+        stylize.prop(settings, "stylize_posterize")
+        if settings.stylize_posterize:
+            stylize.prop(settings, "posterize_levels")
+        stylize.prop(settings, "stylize_pixelate")
+        if settings.stylize_pixelate:
+            stylize.prop(settings, "pixel_size")
+            stylize.prop(settings, "pixel_hard_alpha")
 
         sheet = layout.box()
         sheet.label(text="Sprite Sheet")
@@ -81,4 +127,6 @@ class RASTERSHEET_PT_panel(bpy.types.Panel):
             export.prop(settings, "godot_res_prefix")
 
         layout.separator()
-        layout.operator("rastersheet.render", icon="RENDER_RESULT")
+        row = layout.row(align=True)
+        row.operator("rastersheet.render", icon="RENDER_RESULT")
+        row.operator("rastersheet.render_still", icon="IMAGE_DATA")

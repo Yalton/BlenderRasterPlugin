@@ -20,6 +20,7 @@ from . import lighting as lighting_module
 from . import packing as packing_module
 from . import render as render_module
 from . import snapshot
+from . import stylize as stylize_module
 
 MAX_SHEET_SIDE = 16384
 
@@ -163,8 +164,8 @@ def validate(context, settings):
     if settings.camera_mode == "CURRENT" and scene.camera is None:
         problems.append("Camera mode is Current Camera but the scene has no camera")
 
-    if settings.frame_count < 2:
-        problems.append("Frame count must be at least 2")
+    if settings.frame_count < 1:
+        problems.append("Frame count must be at least 1")
 
     if settings.export_godot and not settings.export_sheet:
         problems.append("Godot export needs the sprite sheet enabled")
@@ -181,13 +182,23 @@ def validate(context, settings):
         except RuntimeError as exc:
             problems.append(str(exc))
 
+    if settings.stylize_toon:
+        engine = scene.render.engine
+        if settings.engine_mode != "SCENE":
+            try:
+                engine = resolve_engine(scene, settings.engine_mode)
+            except RuntimeError:
+                pass  # already reported above
+        if not stylize_module.is_eevee(engine):
+            problems.append("Toon shading needs Eevee (Shader to RGB is Eevee-only)")
+
     if settings.lighting_mode == "CUSTOM_HDRI":
         path = bpy.path.abspath(settings.hdri_path)
         if not path or not os.path.isfile(path):
             problems.append("Custom HDRI mode needs a readable image path")
 
     width, height = resolution_for(scene, settings)
-    if settings.frame_count >= 2:
+    if settings.frame_count >= 1:
         layout = sheet_layout(settings.frame_count, settings.columns, settings.sheet_mode, width, height)
         if layout.sheet_width > MAX_SHEET_SIDE or layout.sheet_height > MAX_SHEET_SIDE:
             problems.append(
@@ -227,13 +238,36 @@ def warnings_for(context):
     return []
 
 
-class RASTERSHEET_OT_render(bpy.types.Operator):
-    bl_idname = "rastersheet.render"
-    bl_label = "Render Sprite Sheet"
-    bl_description = "Rotate the active object and render each angle to a sprite sheet"
+class SettingsView:
+    """The scene's settings with a few values replaced for one run.
+
+    validate() and run() only read attributes, so handing them this instead
+    of the PropertyGroup lets an operator change what a render does without
+    writing to the user's settings (and without a restore step that a crash
+    could skip).
+    """
+
+    def __init__(self, settings, **overrides):
+        self._settings = settings
+        self._overrides = overrides
+
+    def __getattr__(self, name):
+        if name in self._overrides:
+            return self._overrides[name]
+        return getattr(self._settings, name)
+
+
+class _RenderMixin:
+    """The shared validate-run-report body of both render operators.
+
+    A plain class, not an Operator: Blender cannot register an Operator that
+    subclasses another registered Operator -- the base loses its Python class
+    ("unable to get Python class for RNA struct") and silently stops running.
+    Each concrete operator supplies `done_message` and `settings_for`.
+    """
 
     def execute(self, context):
-        settings = context.scene.rastersheet
+        settings = self.settings_for(context)
 
         problems = validate(context, settings)
         if problems:
@@ -249,8 +283,94 @@ class RASTERSHEET_OT_render(bpy.types.Operator):
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
 
-        self.report({"INFO"}, "Sprite sheet generated")
+        self.report({"INFO"}, self.done_message)
         return {"FINISHED"}
+
+    def _configure_scene(self, context, settings, stack, width, height):
+        scene = context.scene
+        scene.render.resolution_x = width
+        scene.render.resolution_y = height
+        scene.render.resolution_percentage = 100
+        scene.render.film_transparent = settings.transparent
+        scene.render.image_settings.file_format = "PNG"
+        scene.render.image_settings.color_mode = "RGBA" if settings.transparent else "RGB"
+        scene.render.image_settings.color_depth = "8"
+
+        if settings.engine_mode != "SCENE":
+            scene.render.engine = resolve_engine(scene, settings.engine_mode)
+
+        if settings.view_transform_mode != "SCENE":
+            name = VIEW_TRANSFORMS[settings.view_transform_mode]
+            try:
+                scene.view_settings.view_transform = name
+            except TypeError:
+                self.report(
+                    {"WARNING"},
+                    f"View transform {name!r} is unavailable; keeping the scene's",
+                )
+
+        lighting_module.apply_lighting(context, settings, stack)
+
+        styled = stylize_module.styled_objects(context)
+        if settings.stylize_toon:
+            for warning in stylize_module.apply_toon(
+                stack, styled, stylize_module.toon_look(settings)
+            ):
+                self.report({"WARNING"}, warning)
+        if settings.stylize_outline_3d:
+            for warning in stylize_module.apply_outline(
+                stack, styled, settings.outline_3d_width, settings.ink_color
+            ):
+                self.report({"WARNING"}, warning)
+
+    def _write_outputs(self, settings, paths, frame_paths, width, height):
+        options = stylize_module.post_options(settings)
+        if options is not None:
+            stylize_module.post_process(frame_paths, options)
+
+        layout = sheet_layout(
+            settings.frame_count,
+            settings.columns,
+            settings.sheet_mode,
+            width,
+            height,
+        )
+
+        if settings.export_sheet:
+            packing_module.pack_sheet(frame_paths, layout, paths.sheet)
+
+        image_name = os.path.basename(paths.sheet)
+
+        if settings.export_json:
+            document = build_metadata(
+                image_name=image_name,
+                layout=layout,
+                animation_name=settings.animation_name,
+                fps=settings.fps,
+                loop=settings.loop,
+                axis=settings.rotation_axis,
+                start_deg=math.degrees(settings.start_angle),
+                sweep_deg=math.degrees(settings.sweep_angle),
+                clockwise=settings.clockwise,
+            )
+            export_module.write_metadata(paths.json, document)
+
+        if settings.export_godot:
+            # validate() tests `godot_res_prefix.strip()`, so a
+            # whitespace-padded prefix is accepted; strip it here too or
+            # the accepted value and the used value differ and "  res://x  "
+            # bakes its padding into the resource path.
+            prefix = settings.godot_res_prefix.strip()
+            if prefix and not prefix.endswith("/"):
+                prefix += "/"
+            text = sprite_frames_tres(
+                f"{prefix}{image_name}",
+                layout,
+                settings.animation_name,
+                settings.fps,
+                settings.loop,
+            )
+            export_module.write_tres(paths.tres, text)
 
     def run(self, context, settings):
         scene = context.scene
@@ -296,33 +416,14 @@ class RASTERSHEET_OT_render(bpy.types.Operator):
                     frame_matrix(base_matrix, axis, angle, pivot) for angle in angles
                 ]
 
-                scene.render.resolution_x = width
-                scene.render.resolution_y = height
-                scene.render.resolution_percentage = 100
-                scene.render.film_transparent = settings.transparent
-                scene.render.image_settings.file_format = "PNG"
-                scene.render.image_settings.color_mode = "RGBA" if settings.transparent else "RGB"
-                scene.render.image_settings.color_depth = "8"
-
-                if settings.engine_mode != "SCENE":
-                    scene.render.engine = resolve_engine(scene, settings.engine_mode)
-
-                if settings.view_transform_mode != "SCENE":
-                    name = VIEW_TRANSFORMS[settings.view_transform_mode]
-                    try:
-                        scene.view_settings.view_transform = name
-                    except TypeError:
-                        self.report(
-                            {"WARNING"},
-                            f"View transform {name!r} is unavailable; keeping the scene's",
-                        )
-
-                lighting_module.apply_lighting(context, settings, stack)
+                self._configure_scene(context, settings, stack, width, height)
 
                 corners = local_corners(obj, depsgraph)
                 scene.camera = camera_module.resolve_camera(
                     context, settings, stack, obj, corners, frame_matrices, width / height
                 )
+                if settings.lighting_mode == "KEY_LIGHT":
+                    lighting_module.add_key_light(context, settings, stack)
 
                 window_manager.progress_begin(0, settings.frame_count)
                 try:
@@ -334,55 +435,191 @@ class RASTERSHEET_OT_render(bpy.types.Operator):
                 finally:
                     window_manager.progress_end()
 
-            layout = sheet_layout(
-                settings.frame_count,
-                settings.columns,
-                settings.sheet_mode,
-                width,
-                height,
-            )
-
-            if settings.export_sheet:
-                frame_paths = [
-                    os.path.join(frames_dir, frame_filename(paths.stem, index))
-                    for index in range(settings.frame_count)
-                ]
-                packing_module.pack_sheet(frame_paths, layout, paths.sheet)
-
-            image_name = os.path.basename(paths.sheet)
-
-            if settings.export_json:
-                document = build_metadata(
-                    image_name=image_name,
-                    layout=layout,
-                    animation_name=settings.animation_name,
-                    fps=settings.fps,
-                    loop=settings.loop,
-                    axis=settings.rotation_axis,
-                    start_deg=math.degrees(settings.start_angle),
-                    sweep_deg=math.degrees(settings.sweep_angle),
-                    clockwise=settings.clockwise,
-                )
-                export_module.write_metadata(paths.json, document)
-
-            if settings.export_godot:
-                # validate() tests `godot_res_prefix.strip()`, so a
-                # whitespace-padded prefix is accepted; strip it here too or
-                # the accepted value and the used value differ and "  res://x  "
-                # bakes its padding into the resource path.
-                prefix = settings.godot_res_prefix.strip()
-                if prefix and not prefix.endswith("/"):
-                    prefix += "/"
-                text = sprite_frames_tres(
-                    f"{prefix}{image_name}",
-                    layout,
-                    settings.animation_name,
-                    settings.fps,
-                    settings.loop,
-                )
-                export_module.write_tres(paths.tres, text)
+            frame_paths = [
+                os.path.join(frames_dir, frame_filename(paths.stem, index))
+                for index in range(settings.frame_count)
+            ]
+            self._write_outputs(settings, paths, frame_paths, width, height)
         finally:
             if temp_frames_dir is not None:
                 shutil.rmtree(temp_frames_dir, ignore_errors=True)
 
         return paths
+
+
+class RASTERSHEET_OT_render(_RenderMixin, bpy.types.Operator):
+    bl_idname = "rastersheet.render"
+    bl_label = "Render Sprite Sheet"
+    bl_description = "Rotate the active object and render each angle to a sprite sheet"
+
+    done_message = "Sprite sheet generated"
+
+    def settings_for(self, context):
+        return context.scene.rastersheet
+
+
+class RASTERSHEET_OT_render_still(_RenderMixin, bpy.types.Operator):
+    bl_idname = "rastersheet.render_still"
+    bl_label = "Render Still"
+    bl_description = (
+        "Render one image at the start angle to <filename>.png, ignoring the frame count "
+        "and writing no frames folder, JSON, or .tres"
+    )
+
+    done_message = "Still rendered"
+
+    def settings_for(self, context):
+        # A one-frame sheet is exactly the frame, so writing only the sheet
+        # gives a single <stem>.png with every other setting -- camera,
+        # lighting, stylize -- applied as for a sprite sheet.
+        return SettingsView(
+            context.scene.rastersheet,
+            frame_count=1,
+            export_frames=False,
+            export_sheet=True,
+            export_json=False,
+            export_godot=False,
+        )
+
+
+# --- Presets -----------------------------------------------------------------
+#
+# Every preset first returns every look setting below to its declared
+# default, then applies its own values, so a preset fully determines the
+# look no matter what was set before -- and "Plain" is exactly the add-on
+# before Stylize existed. Camera, rotation, resolution, sheet and output
+# settings are never in this list and are never touched.
+
+LOOK_SETTINGS = (
+    "engine_mode",
+    "lighting_mode",
+    "key_elevation",
+    "key_side",
+    "key_strength",
+    "key_ambient",
+    "stylize_toon",
+    "toon_bands",
+    "toon_matte",
+    "toon_smooth",
+    "toon_flat_color",
+    "toon_faceted",
+    "toon_rim",
+    "toon_rim_color",
+    "toon_rim_width",
+    "toon_brightness",
+    "toon_saturation",
+    "toon_ink_shadows",
+    "stylize_outline_3d",
+    "outline_3d_width",
+    "stylize_silhouette",
+    "silhouette_width",
+    "ink_color",
+    "stylize_glow",
+    "glow_threshold",
+    "glow_radius",
+    "glow_intensity",
+    "stylize_posterize",
+    "posterize_levels",
+    "stylize_pixelate",
+    "pixel_size",
+    "pixel_hard_alpha",
+)
+
+# The inked card-art base the comic presets vary: flat fills, a hard key
+# from the upper left, a rim, black ink.
+_COMIC = {
+    "engine_mode": "EEVEE",
+    "lighting_mode": "KEY_LIGHT",
+    "stylize_toon": True,
+    "toon_bands": 3,
+    "toon_matte": True,
+    "toon_smooth": True,
+    "toon_flat_color": True,
+    "toon_rim": True,
+    "toon_rim_color": (0.3, 0.9, 1.0),
+    "toon_rim_width": 0.3,
+    "toon_brightness": 0.6,
+    "toon_saturation": 1.2,
+    "toon_ink_shadows": 0.3,
+    "stylize_outline_3d": True,
+    "outline_3d_width": 0.02,
+    "stylize_silhouette": True,
+    "silhouette_width": 4,
+}
+
+# (identifier, label, description, values)
+PRESETS = (
+    ("PLAIN", "Plain", "Every look setting back to default: no Stylize, studio lighting", {}),
+    ("COMIC", "Comic", "Inked flat fills, upper-left key light, cyan rim", _COMIC),
+    (
+        "NEON",
+        "Neon",
+        "Comic in near-black with a wide glowing cyan rim",
+        {
+            **_COMIC,
+            "toon_rim_width": 0.4,
+            "toon_brightness": 0.5,
+            "toon_saturation": 1.4,
+            "toon_ink_shadows": 0.35,
+            "silhouette_width": 3,
+            "stylize_glow": True,
+            "glow_threshold": 0.55,
+            "glow_radius": 20,
+            "glow_intensity": 1.5,
+        },
+    ),
+    (
+        "MAGENTA",
+        "Magenta",
+        "Comic with a hot magenta rim and a soft glow",
+        {
+            **_COMIC,
+            "toon_rim_color": (1.0, 0.2, 0.55),
+            "stylize_glow": True,
+            "glow_threshold": 0.6,
+            "glow_radius": 14,
+        },
+    ),
+    (
+        "NOIR",
+        "Noir",
+        "Two bands, deep ink shadows, muted color, thin white rim, heavy outline",
+        {
+            **_COMIC,
+            "key_elevation": 45.0,
+            "key_side": -55.0,
+            "toon_bands": 2,
+            "toon_rim_color": (1.0, 1.0, 1.0),
+            "toon_rim_width": 0.15,
+            "toon_brightness": 0.8,
+            "toon_saturation": 0.6,
+            "toon_ink_shadows": 0.45,
+            "silhouette_width": 6,
+        },
+    ),
+)
+
+PRESET_VALUES = {identifier: values for identifier, _, _, values in PRESETS}
+
+
+class RASTERSHEET_OT_apply_preset(bpy.types.Operator):
+    bl_idname = "rastersheet.apply_preset"
+    bl_label = "Apply Look Preset"
+    bl_description = (
+        "Set lighting and every Stylize option to a preset look. "
+        "Camera, resolution and output are left alone. Undoable"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    preset: bpy.props.EnumProperty(
+        name="Preset",
+        items=[(identifier, label, description) for identifier, label, description, _ in PRESETS],
+    )
+
+    def execute(self, context):
+        settings = context.scene.rastersheet
+        for name in LOOK_SETTINGS:
+            settings.property_unset(name)
+        for name, value in PRESET_VALUES[self.preset].items():
+            setattr(settings, name, value)
+        return {"FINISHED"}
