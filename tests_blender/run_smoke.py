@@ -12,6 +12,7 @@ from smoke_helpers import CHECKS, _reset_settings, enable_addon  # noqa: E402
 import smoke_core  # noqa: E402, F401
 import smoke_camera_lighting  # noqa: E402, F401
 import smoke_stylize  # noqa: E402, F401
+import smoke_api  # noqa: E402, F401
 
 
 def main():

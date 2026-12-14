@@ -3,7 +3,7 @@ import math
 import pytest
 from mathutils import Matrix, Vector
 
-from rastersheet.core.framing import required_ortho_scale
+from rastersheet.core.framing import required_ortho_scale, required_ortho_scale_for_points
 
 # A camera 5 units up +Z, looking down -Z with +Y up.
 CAMERA = Matrix.Translation(Vector((0.0, 0.0, 5.0)))
@@ -167,3 +167,14 @@ def test_compound_rotation_camera_with_asymmetric_corners_detects_missing_invers
     scale = required_ortho_scale(wedge, camera_compound, [Matrix.Identity(4)], 1.0, 1.0)
     # Expected (with inversion): 2.638153
     assert abs(scale - 2.638153) < 1e-5
+
+
+def test_required_ortho_scale_for_points_spans_multiple_objects():
+    left_cube = [v + Vector((-2.0, 0.0, 0.0)) for v in UNIT_CUBE]
+    right_cube = [v + Vector((2.0, 0.0, 0.0)) for v in UNIT_CUBE]
+    # Combined X range is [-2.5, 2.5] -> width = 5.0
+    scale = required_ortho_scale_for_points(left_cube + right_cube, CAMERA, 1.0, 1.0)
+    assert abs(scale - 5.0) < 1e-6
+
+    with pytest.raises(ValueError):
+        required_ortho_scale_for_points([], CAMERA, 1.0, 1.0)

@@ -25,7 +25,14 @@ from . import snapshot
 MATERIAL_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 
 
-def styled_objects(context):
+def styled_objects(context, *, scene=None):
+    if scene is not None and (context is None or scene != context.scene):
+        view_layer = scene.view_layers[0]
+        return [
+            obj
+            for obj in view_layer.objects
+            if obj.type in MATERIAL_TYPES and not obj.hide_render and obj.visible_get(view_layer=view_layer)
+        ]
     return [
         obj
         for obj in context.view_layer.objects

@@ -59,19 +59,36 @@ IMAGE_SETTINGS_ATTRS = ("color_mode", "color_depth", "file_format")
 
 VIEW_SETTINGS_ATTRS = ("exposure", "look", "view_transform")
 
+CYCLES_ATTRS = ("samples", "use_denoising", "device")
+
+
+def _update_view_layers(scene):
+    for view_layer in scene.view_layers:
+        view_layer.update()
+
 
 @contextlib.contextmanager
 def scene_snapshot(scene, objects):
     """Guard everything the add-on is allowed to touch, then yield the stack."""
     with contextlib.ExitStack() as stack:
+        # Registered first so LIFO unwind flushes restored parent matrices down
+        # to every child's matrix_world as the final step.
+        stack.callback(_update_view_layers, scene)
         for attr in RENDER_ATTRS:
             guard(stack, scene.render, attr)
         for attr in IMAGE_SETTINGS_ATTRS:
             guard(stack, scene.render.image_settings, attr)
         for attr in VIEW_SETTINGS_ATTRS:
             guard(stack, scene.view_settings, attr)
+        if hasattr(scene, "cycles"):
+            for attr in CYCLES_ATTRS:
+                if hasattr(scene.cycles, attr):
+                    guard(stack, scene.cycles, attr)
         guard(stack, scene, "camera")
         guard(stack, scene, "world")
         for obj in objects:
             guard_matrix(stack, obj)
+        # Registered after guard_matrix so LIFO unwind restores frame_current
+        # first and then restores each object's matrix_world.
+        stack.callback(scene.frame_set, scene.frame_current)
         yield stack
