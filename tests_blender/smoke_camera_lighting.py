@@ -471,7 +471,17 @@ def test_view_transform_override_is_applied_and_restored():
     bpy.context.view_layer.objects.active = obj
     _ensure_probe_camera(scene)
 
-    scene.view_settings.view_transform = "AgX"
+    original_transform = None
+    for candidate in ("AgX", "Filmic"):
+        try:
+            scene.view_settings.view_transform = candidate
+            original_transform = candidate
+            break
+        except TypeError:
+            continue
+    if original_transform is None:
+        print("  skip test_view_transform_override_is_applied_and_restored (OCIO fallback mode)")
+        return
     settings = scene.rastersheet
     settings.lighting_mode = "FLAT"
     settings.view_transform_mode = "STANDARD"
@@ -506,7 +516,7 @@ def test_view_transform_override_is_applied_and_restored():
 
     assert seen_during_render, "render_pre handler never fired"
     assert all(value == "Standard" for value in seen_during_render), seen_during_render
-    assert scene.view_settings.view_transform == "AgX"
+    assert scene.view_settings.view_transform == original_transform
 
 
 @check

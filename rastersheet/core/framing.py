@@ -12,6 +12,22 @@ on its object origin.
 """
 
 
+def required_ortho_scale_for_points(world_points, camera_matrix, aspect, margin):
+    """The horizontal ortho_scale that contains all `world_points`."""
+    if aspect <= 0.0:
+        raise ValueError("aspect must be positive")
+    if not world_points:
+        raise ValueError("at least one world point is required")
+
+    view = camera_matrix.inverted()
+    points = [view @ point for point in world_points]
+
+    width = max(p.x for p in points) - min(p.x for p in points)
+    height = max(p.y for p in points) - min(p.y for p in points)
+
+    return max(width, height * aspect) * margin
+
+
 def required_ortho_scale(corners, camera_matrix, frame_matrices, aspect, margin):
     """The horizontal ortho_scale that contains the object at every angle."""
     if aspect <= 0.0:
@@ -21,10 +37,5 @@ def required_ortho_scale(corners, camera_matrix, frame_matrices, aspect, margin)
     if not corners:
         raise ValueError("at least one bound corner is required")
 
-    view = camera_matrix.inverted()
-    points = [view @ (matrix @ corner) for matrix in frame_matrices for corner in corners]
-
-    width = max(p.x for p in points) - min(p.x for p in points)
-    height = max(p.y for p in points) - min(p.y for p in points)
-
-    return max(width, height * aspect) * margin
+    world_points = [matrix @ corner for matrix in frame_matrices for corner in corners]
+    return required_ortho_scale_for_points(world_points, camera_matrix, aspect, margin)

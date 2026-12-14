@@ -11,8 +11,11 @@ def build_metadata(
     start_deg,
     sweep_deg,
     clockwise,
+    *,
+    timeline_frames=None,
+    frame_entries=None,
 ):
-    return {
+    document = {
         "image": image_name,
         "frame_count": len(layout.cells),
         "columns": layout.columns,
@@ -32,3 +35,20 @@ def build_metadata(
             "clockwise": clockwise,
         },
     }
+    if timeline_frames is not None:
+        document["timeline_frames"] = [int(f) for f in timeline_frames]
+    if frame_entries is not None:
+        document["frames"] = [
+            {
+                "index": cell_index,
+                "angle_index": angle_index,
+                "angle_deg": angle_deg,
+                "timeline_frame": timeline_frame,
+                "x": layout.cells[cell_index].x,
+                "y": layout.cells[cell_index].y,
+                "width": layout.cells[cell_index].width,
+                "height": layout.cells[cell_index].height,
+            }
+            for cell_index, angle_index, angle_deg, timeline_frame in frame_entries
+        ]
+    return document

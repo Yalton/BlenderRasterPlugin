@@ -184,6 +184,55 @@ Click **Render Sprite Sheet** to run. **Render Still** renders one image at
 It writes the same `<Filename>.png` a sprite sheet would, so use a
 different *Filename* if you want to keep both.
 
+## Programmatic Headless Python API
+
+RasterSheet can be driven directly from headless Blender scripts (`blender --background --factory-startup ...`) without relying on UI state, `bpy.ops` selection, or `context.active_object`:
+
+```python
+from rastersheet.blender.api import RenderConfig, RenderResult, render_sprites
+# Also re-exported from the top-level package when running inside Blender:
+# from rastersheet import RenderConfig, RenderResult, render_sprites
+
+config = RenderConfig(
+    output_dir="/path/to/out",
+    filename_stem="hero_walk",
+    mode="turntable",          # "turntable" | "still"
+    target="HeroRig",          # Object, name, sequence of Objects/names, or EMPTY parent
+    include_children=True,     # recursively include descendants of EMPTY / parent targets
+    isolate_target=True,       # temporarily hide non-target geometry during render
+    # collection="HeroCol",    # or target a bpy.types.Collection / collection name
+    tile_width=256,
+    tile_height=256,
+    transparent=True,
+    engine="CYCLES",           # "SCENE" | "CYCLES" | "EEVEE" | "WORKBENCH"
+    cycles_samples=32,
+    cycles_use_denoising=True,
+    cycles_device="AUTO",      # "AUTO" | "CPU" | "GPU" (falls back cleanly to CPU)
+    view_transform="STANDARD", # "STANDARD" | "AGX" | "FILMIC" | "SCENE"
+    frame_count=8,             # angles (forced to 1 in "still" mode)
+    rotation_axis="WORLD_Z",
+    frame_start=1,             # optional timeline animation range (or frames=[1, 5, 9])
+    frame_end=16,
+    frame_step=4,
+    camera_mode="AUTO_ORTHO",
+    elevation=30.0,
+    camera_margin=1.2,
+    lighting_mode="MATERIAL_PREVIEW",
+    # preset="COMIC",          # optional look preset ("PLAIN"|"COMIC"|"NEON"|"MAGENTA"|"NOIR")
+    export_sheet=True,
+    export_frames=False,
+    export_json=True,
+    export_godot=True,
+    godot_res_prefix="res://sprites/",
+)
+
+result: RenderResult = render_sprites(config)
+print(result.sheet_path, result.metadata_path, result.godot_tres_path)
+print(result.sheet_width, result.sheet_height, result.frame_count)
+```
+
+`render_sprites(config, *, scene=None, context=None, on_progress=None, on_warning=None)` validates the configuration, frames the combined world-space bounds across all target meshes, angles, and timeline frames, renders, packs/exports outputs, and restores all scene, transform, visibility, timeline, and Cycles settings afterward.
+
 ## Scene safety
 
 RasterSheet never permanently changes your scene. It does not parent

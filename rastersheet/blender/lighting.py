@@ -24,12 +24,18 @@ def _temp_world(stack):
 
 
 def _studio_light_path(settings):
-    if settings.studio_light in {"", "NONE"}:
+    if settings.studio_light == "NONE":
         return None
     try:
         directory = bpy.utils.system_resource("DATAFILES", path="studiolights/world")
     except TypeError:
         return None
+    if not settings.studio_light:
+        try:
+            names = sorted(n for n in os.listdir(directory) if n.lower().endswith(".exr"))
+        except OSError:
+            return None
+        return os.path.join(directory, names[0]) if names else None
     path = os.path.join(directory, settings.studio_light)
     return path if os.path.isfile(path) else None
 
@@ -46,8 +52,8 @@ def _attach_environment(world, stack, image_path, strength):
     background.inputs["Strength"].default_value = strength
 
 
-def apply_lighting(context, settings, stack):
-    scene = context.scene
+def apply_lighting(context, settings, stack, *, scene=None):
+    scene = scene if scene is not None else context.scene
     mode = settings.lighting_mode
 
     if mode == "SCENE_WORLD":
@@ -98,14 +104,14 @@ def key_light_matrix(camera_matrix, elevation_deg, side_deg):
     )
 
 
-def add_key_light(context, settings, stack):
+def add_key_light(context, settings, stack, *, scene=None):
     """Place a temporary sun at a fixed angle to the scene camera.
 
     Lighting relative to the camera, not the world, means every render --
     every card -- is lit the same way whatever the camera's position, with
     no lamp to place by hand. Other lamps in the scene still contribute.
     """
-    scene = context.scene
+    scene = scene if scene is not None else context.scene
     light = bpy.data.lights.new("RasterSheet Key Light", "SUN")
     snapshot.track_datablock(stack, bpy.data.lights, light)
     light.energy = settings.key_strength

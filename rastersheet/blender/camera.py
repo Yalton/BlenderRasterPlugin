@@ -10,7 +10,7 @@ import math
 import bpy
 from mathutils import Vector
 
-from ..core.framing import required_ortho_scale
+from ..core.framing import required_ortho_scale_for_points
 from . import snapshot
 
 
@@ -39,10 +39,8 @@ def _world_points(corners, frame_matrices):
     return [matrix @ corner for matrix in frame_matrices for corner in corners]
 
 
-def _build_ortho_camera(context, settings, stack, corners, frame_matrices, aspect):
-    scene = context.scene
-
-    points = _world_points(corners, frame_matrices)
+def build_ortho_camera_for_points(scene, settings, stack, points, aspect):
+    """Build a temporary orthographic camera framing all world-space `points`."""
     low = Vector([min(p[i] for p in points) for i in range(3)])
     high = Vector([max(p[i] for p in points) for i in range(3)])
     center = (low + high) * 0.5
@@ -86,10 +84,19 @@ def _build_ortho_camera(context, settings, stack, corners, frame_matrices, aspec
     data.clip_start = max(near - 0.001, 1e-4)
     data.clip_end = far + 0.001
 
-    data.ortho_scale = required_ortho_scale(
-        corners, matrix, frame_matrices, aspect, settings.camera_margin
+    data.ortho_scale = required_ortho_scale_for_points(
+        points, matrix, aspect, settings.camera_margin
     )
     return camera
+
+
+def resolve_camera_for_points(scene, settings, stack, world_points, aspect):
+    """Return the camera to render through, framing `world_points` if AUTO_ORTHO."""
+    if settings.camera_mode == "CURRENT":
+        return scene.camera
+    if settings.camera_mode == "AUTO_ORTHO":
+        return build_ortho_camera_for_points(scene, settings, stack, world_points, aspect)
+    raise ValueError(f"unknown camera mode {settings.camera_mode!r}")
 
 
 def resolve_camera(context, settings, stack, obj, corners, frame_matrices, aspect):
@@ -97,5 +104,6 @@ def resolve_camera(context, settings, stack, obj, corners, frame_matrices, aspec
     if settings.camera_mode == "CURRENT":
         return context.scene.camera
     if settings.camera_mode == "AUTO_ORTHO":
-        return _build_ortho_camera(context, settings, stack, corners, frame_matrices, aspect)
+        points = _world_points(corners, frame_matrices)
+        return build_ortho_camera_for_points(context.scene, settings, stack, points, aspect)
     raise ValueError(f"unknown camera mode {settings.camera_mode!r}")
